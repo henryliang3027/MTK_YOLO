@@ -14,11 +14,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Run unit tests
 ./gradlew test
 
+# Run a single unit test class
+./gradlew test --tests "com.example.mtk_yolov8.ExampleUnitTest"
+
 # Run instrumented tests (requires connected device/emulator)
 ./gradlew connectedAndroidTest
-
-# Run a single unit test class
-./gradlew test --tests "com.example.mtk_yolo.ExampleUnitTest"
 
 # Run lint
 ./gradlew lint
@@ -29,22 +29,36 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Architecture
 
-**Single-activity navigation pattern**: `MainActivity` hosts a `NavHostFragment`; all screens are Fragments navigated via Android Navigation Component (`nav_graph.xml`).
+**Single-activity, no fragments**: `MainActivity` directly hosts the full UI — an image picker button, `ImageView` + `DetectionOverlayView` overlay, and a results `TextView`. There is no Navigation Component or fragment back-stack in use despite navigation-related resources existing in the project.
 
-**View binding** is enabled — use `FragmentXxxBinding` / `ActivityMainBinding` generated classes instead of `findViewById`.
+**View binding** is enabled — use `ActivityMainBinding` instead of `findViewById`.
 
-## MediaTek Neuropilot (ML Integration)
+**Inference flow**: User picks image → `YoloDetector.detect(bitmap)` runs on background thread → results (`List<Detection>`) returned to UI thread → `DetectionOverlayView` draws bounding boxes and `TextView` shows label/score text.
 
-The project's purpose is YOLO object detection using MediaTek's Neuropilot SDK:
+## ML Integration: MediaTek NeuronPilot
 
-- `app/libs/Android_V_neuropilot_240408.aar` — primary Neuropilot runtime (5.9 MB)
-- `app/libs/neuropilot_11_22.aar` — older Neuropilot version (1.5 MB)
+The project runs YOLO object detection via MediaTek's NeuronDelegate (NPU acceleration):
 
-Both AARs are local file dependencies declared in `app/build.gradle.kts`. When adding ML inference, use the Neuropilot APIs from these libraries rather than TensorFlow Lite or ONNX Runtime.
+- `app/libs/Android_V_neuropilot_240408.aar` — primary runtime for Android V (5.9 MB)
+- `app/libs/Android_T_neuropilot_220728.aar` — runtime for Android T (7.9 MB)
+- `app/libs/neuropilot_11_22.aar` — legacy version (1.5 MB)
+
+All AARs are local file dependencies declared in `app/build.gradle.kts`. Use NeuronDelegate APIs from these libraries for inference — not plain TFLite, ONNX Runtime, or other ML runtimes.
+
+**Active model**: `yolov5s_mtk_n8_fp32.tflite` (loaded in `YoloDetector.kt`). Additional models in `app/src/main/assets/` include `yolov8s_mtk_n6_fp32.tflite`, `yolov5s_biv_float.tflite`, and a quantized variant.
+
+**Pipeline details** (in `YoloDetector.kt`):
+- Input: bitmap resized to 640×640, converted to NCHW float ByteBuffer
+- Anchor decoding uses YOLOv5s COCO defaults across 3 feature pyramid levels (stride 8/16/32)
+- Confidence threshold: `0.25f`; IOU threshold for NMS: `0.45f`
+- Labels sourced from `assets/labels.txt` (80 COCO classes)
+
+`.tflite` files are excluded from APK compression (`aaptOptions` in `build.gradle.kts`) — keep this when adding new model assets.
 
 ## Key Configuration
 
+- **Namespace / package**: `com.example.mtk_yolov8`
 - **Min SDK**: 24 (Android 7.0) — no API < 24 calls
 - **Target SDK**: 36
 - **JVM target**: Java 11
-- Version catalog is in `gradle/libs.versions.toml` — add new dependencies there, not inline in build files
+- Add new dependencies via `gradle/libs.versions.toml`, not inline in build files

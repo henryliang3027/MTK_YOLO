@@ -1,4 +1,4 @@
-package com.example.mtk_yolo
+package com.example.mtk_yolov8
 
 import android.content.Context
 import android.graphics.Canvas

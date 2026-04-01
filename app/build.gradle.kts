@@ -3,13 +3,13 @@ plugins {
 }
 
 android {
-    namespace = "com.example.mtk_yolo"
+    namespace = "com.example.mtk_yolov8"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "com.example.mtk_yolo"
+        applicationId = "com.example.mtk_yolov8"
         minSdk = 24
         targetSdk = 36
         versionCode = 1

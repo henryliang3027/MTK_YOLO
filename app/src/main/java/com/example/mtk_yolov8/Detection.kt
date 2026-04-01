@@ -1,4 +1,4 @@
-package com.example.mtk_yolo
+package com.example.mtk_yolov8
 
 data class Detection(
     val classId: Int,

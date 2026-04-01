@@ -1,4 +1,4 @@
-package com.example.mtk_yolo
+package com.example.mtk_yolov8
 
 import org.junit.Test
 

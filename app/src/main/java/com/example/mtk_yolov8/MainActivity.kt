@@ -1,4 +1,4 @@
-package com.example.mtk_yolo
+package com.example.mtk_yolov8
 
 import android.graphics.BitmapFactory
 import android.os.Bundle
@@ -6,7 +6,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import com.example.mtk_yolo.databinding.ActivityMainBinding
+import com.example.mtk_yolov8.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
 

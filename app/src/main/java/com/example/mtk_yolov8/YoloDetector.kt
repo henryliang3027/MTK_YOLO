@@ -1,7 +1,8 @@
-package com.example.mtk_yolo
+package com.example.mtk_yolov8
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Build
 import android.util.Log
@@ -17,7 +18,7 @@ import kotlin.math.min
 
 class YoloDetector(
     private val context: Context,
-    private val modelName: String = "yolov5s_biv_float.tflite",
+    private val modelName: String = "yolov8s_bottle_mtk_n6_fp32.tflite",
     private val labelsName: String = "labels.txt",
     private val inputSize: Int = 640,
     private val confThreshold: Float = 0.25f,
@@ -53,10 +54,21 @@ class YoloDetector(
         val origW = bitmap.width
         val origH = bitmap.height
 
-        val resized = Bitmap.createScaledBitmap(bitmap, inputSize, inputSize, true)
-        val input   = bitmapToByteBuffer(resized)
+        // Letterbox resize: preserve aspect ratio, pad remainder with gray (114,114,114)
+        val scale = min(inputSize.toFloat() / origW, inputSize.toFloat() / origH)
+        val newW  = (origW * scale).toInt()
+        val newH  = (origH * scale).toInt()
+        val padX  = (inputSize - newW) / 2f
+        val padY  = (inputSize - newH) / 2f
 
-        // Allocate 4D output buffers for all output tensors [1, 255, gridH, gridW]
+        val letterboxed = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
+        Canvas(letterboxed).apply {
+            drawColor(Color.rgb(114, 114, 114))
+            drawBitmap(Bitmap.createScaledBitmap(bitmap, newW, newH, true), padX, padY, null)
+        }
+        val input = bitmapToByteBuffer(letterboxed)
+
+        // Allocate 4D output buffers [1, channels, gridH, gridW]
         val outputBuffers = HashMap<Int, Any>()
         for (i in 0 until interpreter.outputTensorCount) {
             val s = interpreter.getOutputTensor(i).shape()
@@ -65,99 +77,121 @@ class YoloDetector(
 
         interpreter.runForMultipleInputsOutputs(arrayOf(input), outputBuffers)
 
-        // --- Diagnostic: print raw value range per output tensor ---
+        // --- Diagnostic: class channel (64..end) stats ---
         for (i in 0 until interpreter.outputTensorCount) {
             @Suppress("UNCHECKED_CAST")
-            val t = outputBuffers[i] as Array<Array<Array<FloatArray>>>
-            var minV = Float.MAX_VALUE; var maxV = -Float.MAX_VALUE
-            for (c in t[0].indices) for (y in t[0][c].indices) for (x in t[0][c][y].indices) {
-                val v = t[0][c][y][x]; if (v < minV) minV = v; if (v > maxV) maxV = v
+            val t      = outputBuffers[i] as Array<Array<Array<FloatArray>>>
+            val shape  = interpreter.getOutputTensor(i).shape()
+            val nCls   = shape[1] - 64
+            val gH     = shape[2]; val gW = shape[3]
+            var clsMax = -Float.MAX_VALUE
+            var cellsAbove = 0
+            for (gy in 0 until gH) for (gx in 0 until gW) {
+                var localMax = -Float.MAX_VALUE
+                for (c in 0 until nCls) { val v = t[0][64 + c][gy][gx]; if (v > localMax) localMax = v }
+                if (localMax > clsMax) clsMax = localMax
+                if (sigmoid(localMax) > confThreshold) cellsAbove++
             }
-            Log.d(TAG, "Output[$i] min=$minV  max=$maxV")
+            Log.d(TAG, "Output[$i] cls_max_sigmoid=${"%.3f".format(sigmoid(clsMax))}  cells_above_${confThreshold}=$cellsAbove/${gH * gW}")
         }
         // -----------------------------------------------------------
 
         val allDetections = mutableListOf<Detection>()
         for (i in 0 until interpreter.outputTensorCount) {
             @Suppress("UNCHECKED_CAST")
-            val tensor = outputBuffers[i] as Array<Array<Array<FloatArray>>>
-            val shape  = interpreter.getOutputTensor(i).shape()
-            val gridH  = shape[2]
-            val gridW  = shape[3]
-            val stride = inputSize / gridH    // 8 → 80×80, 16 → 40×40, 32 → 20×20
-            val anchorSet = when (stride) {
-                8  -> ANCHORS[0]
-                16 -> ANCHORS[1]
-                else -> ANCHORS[2]
-            }
-            allDetections += decodeFeatureMap(tensor, anchorSet, gridH, gridW, stride, origW, origH)
+            val tensor     = outputBuffers[i] as Array<Array<Array<FloatArray>>>
+            val shape      = interpreter.getOutputTensor(i).shape()
+            val numClasses = shape[1] - 64   // total channels − 64 DFL box channels
+            val gridH      = shape[2]
+            val gridW      = shape[3]
+            val stride     = inputSize / gridH    // 8 → 80×80, 16 → 40×40, 32 → 20×20
+            allDetections += decodeFeatureMap(
+                tensor, numClasses, gridH, gridW, stride,
+                origW, origH, scale, padX, padY
+            )
         }
 
         return nms(allDetections)
     }
 
     // ---------------------------------------------------------------------------
-    // YOLOv5 raw feature map decoding
-    // tensor shape: [1, 255, gridH, gridW]
-    // 255 = 3 anchors × 85 (cx cy w h obj_conf cls×80)
+    // YOLOv8 DFL feature map decoding
+    // tensor shape: [1, 64+numClasses, gridH, gridW]
+    // 64 = DFL box (channels 0–63, 16 bins × 4 directions l/t/r/b)
+    // class logits at channels 64..(64+numClasses-1)
     // ---------------------------------------------------------------------------
     private fun decodeFeatureMap(
         tensor: Array<Array<Array<FloatArray>>>,
-        anchorSet: IntArray,
+        numClasses: Int,
         gridH: Int,
         gridW: Int,
         stride: Int,
         origW: Int,
-        origH: Int
+        origH: Int,
+        scale: Float,
+        padX: Float,
+        padY: Float
     ): List<Detection> {
-        val result     = mutableListOf<Detection>()
-        val numClasses = 80
-        val valPerAnchor = numClasses + 5   // 85
+        val result = mutableListOf<Detection>()
 
-        val scaleX = origW.toFloat() / inputSize
-        val scaleY = origH.toFloat() / inputSize
-
-        for (a in 0 until 3) {
-            val aw = anchorSet[a * 2].toFloat()
-            val ah = anchorSet[a * 2 + 1].toFloat()
-            val base = a * valPerAnchor
-
-            for (gy in 0 until gridH) {
-                for (gx in 0 until gridW) {
-                    val objConf = sigmoid(tensor[0][base + 4][gy][gx])
-                    if (objConf < confThreshold) continue
-
-                    var bestClass = -1
-                    var bestClassScore = 0f
-                    for (c in 0 until numClasses) {
-                        val s = sigmoid(tensor[0][base + 5 + c][gy][gx])
-                        if (s > bestClassScore) { bestClassScore = s; bestClass = c }
-                    }
-
-                    val score = objConf * bestClassScore
-                    if (score < confThreshold || bestClass < 0) continue
-
-                    // YOLOv5 box decode
-                    val cx = (sigmoid(tensor[0][base + 0][gy][gx]) * 2f - 0.5f + gx) * stride
-                    val cy = (sigmoid(tensor[0][base + 1][gy][gx]) * 2f - 0.5f + gy) * stride
-                    val bw = sigmoid(tensor[0][base + 2][gy][gx]) * 2f
-                    val bh = sigmoid(tensor[0][base + 3][gy][gx]) * 2f
-                    val w  = bw * bw * aw
-                    val h  = bh * bh * ah
-
-                    result += Detection(
-                        classId = bestClass,
-                        label   = labels.getOrElse(bestClass) { "cls_$bestClass" },
-                        score   = score,
-                        x1 = ((cx - w / 2f) * scaleX).coerceIn(0f, origW.toFloat()),
-                        y1 = ((cy - h / 2f) * scaleY).coerceIn(0f, origH.toFloat()),
-                        x2 = ((cx + w / 2f) * scaleX).coerceIn(0f, origW.toFloat()),
-                        y2 = ((cy + h / 2f) * scaleY).coerceIn(0f, origH.toFloat())
-                    )
+        for (gy in 0 until gridH) {
+            for (gx in 0 until gridW) {
+                // Class logits at channels 64..(64+numClasses-1)
+                var bestClass = -1
+                var bestScore = 0f
+                for (c in 0 until numClasses) {
+                    val s = sigmoid(tensor[0][64 + c][gy][gx])
+                    if (s > bestScore) { bestScore = s; bestClass = c }
                 }
+                if (bestScore < confThreshold || bestClass < 0) continue
+
+                // DFL box decode: channels 0–15=left, 16–31=top, 32–47=right, 48–63=bottom
+                // softmax expected value over 16 bins → distance in grid units → × stride → pixels
+                val distL = dflExpectedValue(tensor, ch =  0, gy, gx) * stride
+                val distT = dflExpectedValue(tensor, ch = 16, gy, gx) * stride
+                val distR = dflExpectedValue(tensor, ch = 32, gy, gx) * stride
+                val distB = dflExpectedValue(tensor, ch = 48, gy, gx) * stride
+
+                // Anchor point = grid cell centre in letterboxed-image pixels
+                val anchorX = (gx + 0.5f) * stride
+                val anchorY = (gy + 0.5f) * stride
+
+                // Invert letterbox transform: remove padding then divide by scale
+                val x1 = ((anchorX - distL - padX) / scale).coerceIn(0f, origW.toFloat())
+                val y1 = ((anchorY - distT - padY) / scale).coerceIn(0f, origH.toFloat())
+                val x2 = ((anchorX + distR - padX) / scale).coerceIn(0f, origW.toFloat())
+                val y2 = ((anchorY + distB - padY) / scale).coerceIn(0f, origH.toFloat())
+
+                result += Detection(
+                    classId = bestClass,
+                    label   = labels.getOrElse(bestClass) { "cls_$bestClass" },
+                    score   = bestScore,
+                    x1 = x1, y1 = y1, x2 = x2, y2 = y2
+                )
             }
         }
         return result
+    }
+
+    // Numerically stable softmax expected value over 16 DFL bins
+    // starting at channel `ch` for grid position (gy, gx)
+    private fun dflExpectedValue(
+        tensor: Array<Array<Array<FloatArray>>>,
+        ch: Int, gy: Int, gx: Int
+    ): Float {
+        var maxVal = tensor[0][ch][gy][gx]
+        for (i in 1 until 16) {
+            val v = tensor[0][ch + i][gy][gx]
+            if (v > maxVal) maxVal = v
+        }
+        var sumExp = 0f
+        var result = 0f
+        for (i in 0 until 16) {
+            val e = exp(tensor[0][ch + i][gy][gx] - maxVal)
+            sumExp += e
+            result += i * e
+        }
+        return result / sumExp
     }
 
     // ---------------------------------------------------------------------------
@@ -215,12 +249,5 @@ class YoloDetector(
 
     companion object {
         private const val TAG = "YoloDetector"
-
-        // YOLOv5s COCO default anchors (pixel values for 640×640 input)
-        private val ANCHORS = arrayOf(
-            intArrayOf(10, 13,  16,  30,  33,  23),   // stride 8  → P3
-            intArrayOf(30, 61,  62,  45,  59, 119),   // stride 16 → P4
-            intArrayOf(116, 90, 156, 198, 373, 326)   // stride 32 → P5
-        )
     }
 }

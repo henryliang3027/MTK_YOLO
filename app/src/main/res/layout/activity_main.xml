@@ -34,7 +34,7 @@
             android:scaleType="fitXY"
             android:contentDescription="Input image" />
 
-        <com.example.mtk_yolo.DetectionOverlayView
+        <com.example.mtk_yolov8.DetectionOverlayView
             android:id="@+id/overlayView"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
