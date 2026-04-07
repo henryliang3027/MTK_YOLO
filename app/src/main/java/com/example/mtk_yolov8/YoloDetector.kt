@@ -26,7 +26,10 @@ class YoloDetector(
 ) {
     private val labels: List<String> = loadLabels(labelsName)
     private val neuronDelegate: NeuronDelegate = NeuronDelegate(
-        NeuronDelegate.Options()
+        NeuronDelegate.Options().setExecutionPreference(NeuronDelegate.Options.EXECUTION_PREFERENCE_TURBO_BOOST)
+            .setExecutionPrioriy(NeuronDelegate.Options.EXECUTION_PRIORITY_HIGH)
+            .setEnableLowLatency(true)
+            .setCacheDir(context.cacheDir.absolutePath)
 
     )
     private val interpreter: Interpreter
@@ -75,7 +78,10 @@ class YoloDetector(
             outputBuffers[i] = Array(s[0]) { Array(s[1]) { Array(s[2]) { FloatArray(s[3]) } } }
         }
 
+        val inferenceStart = System.currentTimeMillis()
         interpreter.runForMultipleInputsOutputs(arrayOf(input), outputBuffers)
+        val inferenceMs = System.currentTimeMillis() - inferenceStart
+        Log.d(TAG, "Inference time: ${inferenceMs}ms")
 
         // --- Diagnostic: class channel (64..end) stats ---
         for (i in 0 until interpreter.outputTensorCount) {
