@@ -71,11 +71,15 @@ class YoloDetector(
         }
         val input = bitmapToByteBuffer(letterboxed)
 
-        // Allocate 4D output buffers [1, channels, gridH, gridW]
+        // Allocate output buffers: 4D [1,C,H,W] or 3D [1,C,N] depending on model
         val outputBuffers = HashMap<Int, Any>()
         for (i in 0 until interpreter.outputTensorCount) {
             val s = interpreter.getOutputTensor(i).shape()
-            outputBuffers[i] = Array(s[0]) { Array(s[1]) { Array(s[2]) { FloatArray(s[3]) } } }
+            outputBuffers[i] = when (s.size) {
+                4 -> Array(s[0]) { Array(s[1]) { Array(s[2]) { FloatArray(s[3]) } } }
+                3 -> Array(s[0]) { Array(s[1]) { FloatArray(s[2]) } }
+                else -> throw IllegalStateException("Unsupported output tensor rank: ${s.size}")
+            }
         }
 
         val inferenceStart = System.currentTimeMillis()
@@ -83,38 +87,32 @@ class YoloDetector(
         val inferenceMs = System.currentTimeMillis() - inferenceStart
         Log.d(TAG, "Inference time: ${inferenceMs}ms")
 
-        // --- Diagnostic: class channel (64..end) stats ---
-        for (i in 0 until interpreter.outputTensorCount) {
-            @Suppress("UNCHECKED_CAST")
-            val t      = outputBuffers[i] as Array<Array<Array<FloatArray>>>
-            val shape  = interpreter.getOutputTensor(i).shape()
-            val nCls   = shape[1] - 64
-            val gH     = shape[2]; val gW = shape[3]
-            var clsMax = -Float.MAX_VALUE
-            var cellsAbove = 0
-            for (gy in 0 until gH) for (gx in 0 until gW) {
-                var localMax = -Float.MAX_VALUE
-                for (c in 0 until nCls) { val v = t[0][64 + c][gy][gx]; if (v > localMax) localMax = v }
-                if (localMax > clsMax) clsMax = localMax
-                if (sigmoid(localMax) > confThreshold) cellsAbove++
-            }
-            Log.d(TAG, "Output[$i] cls_max_sigmoid=${"%.3f".format(sigmoid(clsMax))}  cells_above_${confThreshold}=$cellsAbove/${gH * gW}")
-        }
-        // -----------------------------------------------------------
-
         val allDetections = mutableListOf<Detection>()
         for (i in 0 until interpreter.outputTensorCount) {
-            @Suppress("UNCHECKED_CAST")
-            val tensor     = outputBuffers[i] as Array<Array<Array<FloatArray>>>
-            val shape      = interpreter.getOutputTensor(i).shape()
-            val numClasses = shape[1] - 64   // total channels − 64 DFL box channels
-            val gridH      = shape[2]
-            val gridW      = shape[3]
-            val stride     = inputSize / gridH    // 8 → 80×80, 16 → 40×40, 32 → 20×20
-            allDetections += decodeFeatureMap(
-                tensor, numClasses, gridH, gridW, stride,
-                origW, origH, scale, padX, padY
-            )
+            val shape = interpreter.getOutputTensor(i).shape()
+            if (shape.size == 4) {
+                // 4D: [1, 64+numClasses, gridH, gridW] — DFL per feature-level output
+                @Suppress("UNCHECKED_CAST")
+                val tensor     = outputBuffers[i] as Array<Array<Array<FloatArray>>>
+                val numClasses = shape[1] - 64
+                val gridH      = shape[2]
+                val gridW      = shape[3]
+                val stride     = inputSize / gridH
+                allDetections += decodeFeatureMap(
+                    tensor, numClasses, gridH, gridW, stride,
+                    origW, origH, scale, padX, padY
+                )
+            } else {
+                // 3D: [1, 4+numClasses, numAnchors] — combined decoded output
+                @Suppress("UNCHECKED_CAST")
+                val tensor      = outputBuffers[i] as Array<Array<FloatArray>>
+                val numChannels = shape[1]
+                val numAnchors  = shape[2]
+                allDetections += decodeOutput3D(
+                    tensor, numAnchors, numChannels,
+                    origW, origH, scale, padX, padY
+                )
+            }
         }
 
         return nms(allDetections)
@@ -175,6 +173,53 @@ class YoloDetector(
                     x1 = x1, y1 = y1, x2 = x2, y2 = y2
                 )
             }
+        }
+        return result
+    }
+
+    // ---------------------------------------------------------------------------
+    // 3D combined output decoding: [1, 4+numClasses, numAnchors]
+    // channels 0-3: cx, cy, w, h in letterboxed-image pixel coordinates
+    // channels 4..: class logits (sigmoid applied here)
+    // ---------------------------------------------------------------------------
+    private fun decodeOutput3D(
+        tensor: Array<Array<FloatArray>>,
+        numAnchors: Int,
+        numChannels: Int,
+        origW: Int,
+        origH: Int,
+        scale: Float,
+        padX: Float,
+        padY: Float
+    ): List<Detection> {
+        val result = mutableListOf<Detection>()
+        val numClasses = numChannels - 4
+
+        for (a in 0 until numAnchors) {
+            var bestClass = -1
+            var bestScore = 0f
+            for (c in 0 until numClasses) {
+                val s = sigmoid(tensor[0][4 + c][a])
+                if (s > bestScore) { bestScore = s; bestClass = c }
+            }
+            if (bestScore < confThreshold || bestClass < 0) continue
+
+            val cx = tensor[0][0][a]
+            val cy = tensor[0][1][a]
+            val w  = tensor[0][2][a]
+            val h  = tensor[0][3][a]
+
+            val x1 = ((cx - w / 2f - padX) / scale).coerceIn(0f, origW.toFloat())
+            val y1 = ((cy - h / 2f - padY) / scale).coerceIn(0f, origH.toFloat())
+            val x2 = ((cx + w / 2f - padX) / scale).coerceIn(0f, origW.toFloat())
+            val y2 = ((cy + h / 2f - padY) / scale).coerceIn(0f, origH.toFloat())
+
+            result += Detection(
+                classId = bestClass,
+                label   = labels.getOrElse(bestClass) { "cls_$bestClass" },
+                score   = bestScore,
+                x1 = x1, y1 = y1, x2 = x2, y2 = y2
+            )
         }
         return result
     }
