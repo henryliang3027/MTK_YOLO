@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MTK_YOLO"
+rootProject.name = "MTK_YOLOv8"
 include(":app")

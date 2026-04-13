@@ -50,6 +50,7 @@ dependencies {
 
     // MediaTek NeuronPilot (Android S/T/U/V + NeuronDelegate for NPU acceleration)
     implementation(files("libs/Android_V_neuropilot_240408.aar"))
+//    implementation(files("libs/Android_T_neuropilot_220728.aar"))
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

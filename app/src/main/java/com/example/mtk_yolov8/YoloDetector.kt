@@ -26,7 +26,7 @@ class YoloDetector(
 ) {
     private val labels: List<String> = loadLabels(labelsName)
     private val neuronDelegate: NeuronDelegate = NeuronDelegate(
-        NeuronDelegate.Options().setExecutionPreference(NeuronDelegate.Options.EXECUTION_PREFERENCE_TURBO_BOOST)
+        NeuronDelegate.Options()
             .setExecutionPrioriy(NeuronDelegate.Options.EXECUTION_PRIORITY_HIGH)
             .setEnableLowLatency(true)
             .setCacheDir(context.cacheDir.absolutePath)
