@@ -1,23 +1,29 @@
 package com.example.mtk_yolov8
 
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.mtk_yolov8.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private var detector: YoloDetector? = null
+    private var bottleDetector: YoloDetector? = null
+    private var capDetector: YoloDetector? = null
 
     private val pickImage =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             uri ?: return@registerForActivityResult
-            val det = detector ?: run {
-                Toast.makeText(this, "Detector not ready", Toast.LENGTH_SHORT).show()
+            val bottleDet = bottleDetector
+            val capDet    = capDetector
+            if (bottleDet == null || capDet == null) {
+                Toast.makeText(this, "Detectors not ready", Toast.LENGTH_SHORT).show()
                 return@registerForActivityResult
             }
             val bitmap = contentResolver.openInputStream(uri)?.use {
@@ -34,15 +40,27 @@ class MainActivity : AppCompatActivity() {
 
             Thread {
                 try {
-                    val t0         = System.currentTimeMillis()
-                    val detections = det.detect(bitmap)
-                    val elapsed    = System.currentTimeMillis() - t0
+                    val t0            = System.currentTimeMillis()
+                    val bottleResults = bottleDet.detect(bitmap)
+                    val capResults    = capDet.detect(bitmap)
+                    val elapsed       = System.currentTimeMillis() - t0
+                    val allDetections = bottleResults + capResults
+                    val bottleCounts  = DetectionAnalyzer.analyze(bottleResults, capResults)
 
                     runOnUiThread {
-                        binding.overlayView.setDetections(detections, bitmap.width, bitmap.height)
+                        binding.overlayView.setDetections(allDetections, bitmap.width, bitmap.height)
                         binding.tvResults.text = buildString {
-                            appendLine("${detections.size} objects  |  ${elapsed} ms")
-                            detections.forEach { d ->
+                            appendLine("${elapsed} ms  |  bottle=${bottleResults.size}  cap=${capResults.size}")
+                            appendLine("--- 瓶數統計 ---")
+                            if (bottleCounts.isEmpty()) {
+                                appendLine("  (無偵測結果)")
+                            } else {
+                                bottleCounts.forEach { (label, count) ->
+                                    appendLine("  $label: $count 瓶")
+                                }
+                            }
+                            appendLine("--- 原始偵測 ---")
+                            allDetections.forEach { d ->
                                 appendLine("  ${d.label}  ${"%.2f".format(d.score)}" +
                                         "  [${d.x1.toInt()},${d.y1.toInt()},${d.x2.toInt()},${d.y2.toInt()}]")
                             }
@@ -64,15 +82,32 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.btnPick.isEnabled = false
-        binding.tvResults.text = "Loading model..."
+        ViewCompat.setOnApplyWindowInsetsListener(binding.scrollResults) { view, insets ->
+            val navBar = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, navBar.bottom)
+            insets
+        }
 
-        // Initialize detector on a background thread to avoid blocking the UI
+        binding.btnPick.isEnabled = false
+        binding.tvResults.text = "Loading models..."
+
         Thread {
             try {
-                val det = YoloDetector(this)
+                val bDet = YoloDetector(
+                    context    = this,
+                    modelName  = "yolov8s_bottle_mtk_n6_fp32.tflite",
+                    labelsName = "bottle_labels.txt",
+                    boxColor   = Color.RED
+                )
+                val cDet = YoloDetector(
+                    context    = this,
+                    modelName  = "yolov8s_bottle_cap_20260417.tflite",
+                    labelsName = "cap_labels.txt",
+                    boxColor   = Color.GREEN
+                )
                 runOnUiThread {
-                    detector = det
+                    bottleDetector = bDet
+                    capDetector    = cDet
                     binding.btnPick.isEnabled = true
                     binding.tvResults.text = "Ready. Pick an image to run detection."
                 }
@@ -90,7 +125,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        detector?.close()
+        bottleDetector?.close()
+        capDetector?.close()
         super.onDestroy()
     }
 

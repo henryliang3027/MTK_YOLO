@@ -51,12 +51,15 @@ class DetectionOverlayView @JvmOverloads constructor(
 
         for (d in detections) {
             val rect = RectF(d.x1 * sx, d.y1 * sy, d.x2 * sx, d.y2 * sy)
+            boxPaint.color = d.color
             canvas.drawRect(rect, boxPaint)
 
             val text      = "${d.label} ${"%.2f".format(d.score)}"
             val textW     = labelTextPaint.measureText(text)
             val textH     = labelTextPaint.textSize
             val labelRect = RectF(rect.left, rect.top - textH - 4f, rect.left + textW + 8f, rect.top)
+            labelBgPaint.color = Color.argb(180,
+                Color.red(d.color), Color.green(d.color), Color.blue(d.color))
             canvas.drawRect(labelRect, labelBgPaint)
             canvas.drawText(text, rect.left + 4f, rect.top - 6f, labelTextPaint)
         }

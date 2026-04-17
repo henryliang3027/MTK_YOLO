@@ -19,10 +19,11 @@ import kotlin.math.min
 class YoloDetector(
     private val context: Context,
     private val modelName: String = "yolov8s_bottle_mtk_n6_fp32.tflite",
-    private val labelsName: String = "labels.txt",
+    private val labelsName: String = "bottle_labels.txt",
     private val inputSize: Int = 640,
     private val confThreshold: Float = 0.25f,
-    private val iouThreshold: Float = 0.45f
+    private val iouThreshold: Float = 0.45f,
+    private val boxColor: Int = Color.RED
 ) {
     private val labels: List<String> = loadLabels(labelsName)
     private val neuronDelegate: NeuronDelegate = NeuronDelegate(
@@ -170,7 +171,8 @@ class YoloDetector(
                     classId = bestClass,
                     label   = labels.getOrElse(bestClass) { "cls_$bestClass" },
                     score   = bestScore,
-                    x1 = x1, y1 = y1, x2 = x2, y2 = y2
+                    x1 = x1, y1 = y1, x2 = x2, y2 = y2,
+                    color   = boxColor
                 )
             }
         }
@@ -218,7 +220,8 @@ class YoloDetector(
                 classId = bestClass,
                 label   = labels.getOrElse(bestClass) { "cls_$bestClass" },
                 score   = bestScore,
-                x1 = x1, y1 = y1, x2 = x2, y2 = y2
+                x1 = x1, y1 = y1, x2 = x2, y2 = y2,
+                color   = boxColor
             )
         }
         return result

@@ -9,11 +9,14 @@
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
+        android:layout_height="24dp"
         android:background="?attr/colorPrimary"
         android:title="MTK YOLO Demo" />
 
     <!-- Pick button -->
+
+    <!-- Image + detection overlay -->
+
     <Button
         android:id="@+id/btnPick"
         android:layout_width="match_parent"
@@ -21,7 +24,6 @@
         android:layout_margin="8dp"
         android:text="Pick Image" />
 
-    <!-- Image + detection overlay -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -43,19 +45,20 @@
 
     <!-- Results text -->
     <ScrollView
+        android:id="@+id/scrollResults"
         android:layout_width="match_parent"
-        android:layout_height="130dp"
+        android:layout_height="220dp"
         android:background="#1E1E1E">
 
         <TextView
             android:id="@+id/tvResults"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:fontFamily="monospace"
             android:padding="8dp"
             android:text="Pick an image to run detection"
             android:textColor="#EEEEEE"
-            android:textSize="12sp"
-            android:fontFamily="monospace" />
+            android:textSize="12sp" />
 
     </ScrollView>
 
