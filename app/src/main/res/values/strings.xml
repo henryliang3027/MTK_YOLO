@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MTK_YOLO_V8</string>
+    <string name="app_name">yolo_medical</string>
     <string name="action_settings">Settings</string>
     <!-- Strings used for fragments for navigation -->
     <string name="first_fragment_label">First Fragment</string>

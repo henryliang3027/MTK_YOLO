@@ -18,9 +18,9 @@ import kotlin.math.min
 
 class YoloDetector(
     private val context: Context,
-    private val modelName: String = "yolov8s_bottle_mtk_n6_fp32.tflite",
+    private val modelName: String = "yolov8_medical_detection.tflite",
     private val labelsName: String = "labels.txt",
-    private val inputSize: Int = 640,
+    private val inputSize: Int = 448,
     private val confThreshold: Float = 0.25f,
     private val iouThreshold: Float = 0.45f
 ) {

@@ -9,7 +9,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.mtk_yolov8"
+        applicationId = "com.example.mtk_yolov8.medical"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
