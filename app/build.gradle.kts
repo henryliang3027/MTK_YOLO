@@ -35,9 +35,9 @@ android {
         viewBinding = true
     }
 
-    // Prevent Gradle from compressing the .tflite model file
+    // Prevent Gradle from compressing model files (AssetFileDescriptor/mmap requires uncompressed entries)
     androidResources {
-        noCompress += listOf("tflite")
+        noCompress += listOf("tflite", "dla")
     }
 }
 

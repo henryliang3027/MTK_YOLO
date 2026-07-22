@@ -29,31 +29,40 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Architecture
 
-**Single-activity, no fragments**: `MainActivity` directly hosts the full UI — an image picker button, `ImageView` + `DetectionOverlayView` overlay, and a results `TextView`. There is no Navigation Component or fragment back-stack in use despite navigation-related resources existing in the project.
+**Single-activity, no fragments**: `MainActivity` directly hosts the full UI — an image picker button, `ImageView` + `DetectionOverlayView` overlay, and a results `TextView`. No Navigation Component or fragment back-stack despite navigation-related resources existing in the project.
 
 **View binding** is enabled — use `ActivityMainBinding` instead of `findViewById`.
 
-**Inference flow**: User picks image → `YoloDetector.detect(bitmap)` runs on background thread → results (`List<Detection>`) returned to UI thread → `DetectionOverlayView` draws bounding boxes and `TextView` shows label/score text.
+**Dual-detector inference flow**:
+1. User picks image → two `YoloDetector` instances run sequentially on a background thread
+2. `bottleDetector` (RED boxes, `bottle_labels.txt`) detects bottle types
+3. `capDetector` (GREEN boxes, `cap_labels.txt`) detects caps
+4. Results merged → `DetectionOverlayView` draws all bounding boxes
+5. `DetectionAnalyzer.analyze(bottleResults, capResults)` groups overlapping cap bboxes (union-find) and matches each group to the highest-IoU bottle, returning a `Map<String, Int>` of bottle label → cap count
 
 ## ML Integration: MediaTek NeuronPilot
 
-The project runs YOLO object detection via MediaTek's NeuronDelegate (NPU acceleration):
+Inference runs via MediaTek's NeuronDelegate (NPU acceleration). The active AAR is:
 
-- `app/libs/Android_V_neuropilot_240408.aar` — primary runtime for Android V (5.9 MB)
-- `app/libs/Android_T_neuropilot_220728.aar` — runtime for Android T (7.9 MB)
-- `app/libs/neuropilot_11_22.aar` — legacy version (1.5 MB)
+- `app/libs/Android_V_neuropilot_240408.aar` — Android V runtime (currently active)
+- `app/libs/Android_T_neuropilot_220728.aar` — Android T runtime (commented out in `build.gradle.kts`)
+- `app/libs/neuropilot_11_22.aar` — legacy version
 
-All AARs are local file dependencies declared in `app/build.gradle.kts`. Use NeuronDelegate APIs from these libraries for inference — not plain TFLite, ONNX Runtime, or other ML runtimes.
+Use `com.mediatek.neuropilot_V.Interpreter` and `NeuronDelegate` from these AARs — not plain TFLite, ONNX Runtime, or other ML runtimes.
 
-**Active model**: `yolov5s_mtk_n8_fp32.tflite` (loaded in `YoloDetector.kt`). Additional models in `app/src/main/assets/` include `yolov8s_mtk_n6_fp32.tflite`, `yolov5s_biv_float.tflite`, and a quantized variant.
+**Active models** (loaded in `MainActivity.kt`):
+- `yolov8s_bottle_0703.tflite` — bottle detector
+- `yolov8s_bottle_cap_20260417.tflite` — cap detector
 
-**Pipeline details** (in `YoloDetector.kt`):
-- Input: bitmap resized to 640×640, converted to NCHW float ByteBuffer
-- Anchor decoding uses YOLOv5s COCO defaults across 3 feature pyramid levels (stride 8/16/32)
+**YoloDetector pipeline** (`YoloDetector.kt`):
+- Input: bitmap letterboxed to 640×640 with gray (114,114,114) padding, then converted to NCHW float ByteBuffer
+- Handles two output tensor shapes automatically:
+  - **4D** `[1, 64+C, gridH, gridW]` — YOLOv8 DFL per-feature-level output; channels 0–63 are DFL box bins (16 bins × 4 directions), channels 64+ are class logits
+  - **3D** `[1, 4+C, numAnchors]` — pre-decoded combined output; channels 0–3 are cx/cy/w/h in letterboxed pixels
 - Confidence threshold: `0.25f`; IOU threshold for NMS: `0.45f`
-- Labels sourced from `assets/labels.txt` (80 COCO classes)
+- NMS is applied per-class across all output tensors combined
 
-`.tflite` files are excluded from APK compression (`aaptOptions` in `build.gradle.kts`) — keep this when adding new model assets.
+`.tflite` files are excluded from APK compression (`androidResources { noCompress += "tflite" }` in `build.gradle.kts`) — keep this when adding new model assets.
 
 ## Key Configuration
 

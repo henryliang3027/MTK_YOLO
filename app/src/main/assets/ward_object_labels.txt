@@ -1,0 +1,6 @@
+Alcohol_spray
+Bandage
+Cotton_swab
+Gauze
+Saline
+Towel
