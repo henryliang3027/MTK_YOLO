@@ -14,7 +14,7 @@ parking meter
 bench
 bird
 cat
-dog
+異常物件
 horse
 sheep
 cow

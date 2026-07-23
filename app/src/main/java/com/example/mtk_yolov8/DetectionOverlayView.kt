@@ -45,12 +45,17 @@ class DetectionOverlayView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (detections.isEmpty()) return
 
-        // The ImageView uses fitXY, so overlay dimensions == image dimensions scaled to view.
-        val sx = width.toFloat()  / imageWidth
-        val sy = height.toFloat() / imageHeight
+        // The ImageView uses fitCenter, so the image is uniformly scaled and letterboxed
+        // within the view; mirror that math here so boxes line up with the displayed image.
+        val scale  = minOf(width.toFloat() / imageWidth, height.toFloat() / imageHeight)
+        val offX   = (width  - imageWidth  * scale) / 2f
+        val offY   = (height - imageHeight * scale) / 2f
 
         for (d in detections) {
-            val rect = RectF(d.x1 * sx, d.y1 * sy, d.x2 * sx, d.y2 * sy)
+            val rect = RectF(
+                d.x1 * scale + offX, d.y1 * scale + offY,
+                d.x2 * scale + offX, d.y2 * scale + offY
+            )
             boxPaint.color = d.color
             canvas.drawRect(rect, boxPaint)
 

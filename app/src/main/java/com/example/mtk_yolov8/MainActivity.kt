@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
                 "1000000061.png" -> boxDetector
                 "1000000062.jpg" -> foodServiceDetector
                 "1000000063.jpg" -> foodServiceDetector
+                "1000000082.jpg" -> wardObjectDetector
                 "1000000066.jpg" -> wardObjectDetector
                 else             -> medicalDetector
             }
@@ -63,7 +64,7 @@ class MainActivity : AppCompatActivity() {
                     val results = if (det === boxDetector) {
                         raw.map { d ->
                             if ((d.y1 + d.y2) / 2f > 500f)
-                                d.copy(label = "fallen_box", color = Color.RED)
+                                d.copy(label = "異常物件", color = Color.RED)
                             else d
                         }
                     } else raw
@@ -73,9 +74,13 @@ class MainActivity : AppCompatActivity() {
                         binding.tvResults.text = buildString {
                             appendLine("[$fileName]  ${elapsed} ms  |  detections=${results.size}")
 //                            appendLine("${elapsed} ms  |  detections=${results.size}")
+//                            results.forEach { d ->
+//                                appendLine("  ${d.label} ${"%.2f".format(d.score)}" +
+//                                        " [${d.x1.toInt()},${d.y1.toInt()},${d.x2.toInt()},${d.y2.toInt()}]")
+//                            }
+
                             results.forEach { d ->
-                                appendLine("  ${d.label}  ${"%.2f".format(d.score)}" +
-                                        "  [${d.x1.toInt()},${d.y1.toInt()},${d.x2.toInt()},${d.y2.toInt()}]")
+                                appendLine("  ${d.label} ${"%.2f".format(d.score)}")
                             }
                         }
                         binding.btnPick.isEnabled = true
@@ -120,9 +125,8 @@ class MainActivity : AppCompatActivity() {
                 )
                 val medical = YoloDetector(
                     context    = this,
-                    modelName  = "yolov8_medical_detection.tflite",
+                    modelName  = "yolov8s_medical_640.tflite",
                     labelsName = "medical_labels.txt",
-                    inputSize  = 448,
                     boxColor   = Color.RED
                 )
                 val foodService = YoloDetector(

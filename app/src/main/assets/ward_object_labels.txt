@@ -1,6 +1,6 @@
-Alcohol_spray
-Bandage
-Cotton_swab
-Gauze
-Saline
-Towel
+酒精瓶
+防水繃帶
+棉花棒
+紗布
+食鹽水
+毛巾
